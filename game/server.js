@@ -1,6 +1,21 @@
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const WebSocket = require('ws');
+
+
+const certPath = process.env.CERT;
+const keyPath = process.env.KEY;
+
+const serverOptions = {
+	cert: fs.readFileSync(path.resolve(__dirname, certPath)),
+	key: fs.readFileSync(path.resolve(__dirname, keyPath)),
+};
+
 (function () {
-	var WebSocketServer = require("ws").Server;
-	var wss = new WebSocketServer({ port: 8080 });
+	const httpsServer = https.createServer(serverOptions);
+	const wss = new WebSocket.Server({ server: httpsServer });
+
 	var bannedKeys = [];
 	var bannedIps = [];
 
@@ -10,7 +25,7 @@
 	var bannedKeyWords = [];
 	var messages = {
 		create: function (key, nickname, avatar, config, mode) {
-			if (this.onlineKey != key) {return;}
+			if (this.onlineKey != key) { return; }
 			this.nickname = util.getNickname(nickname);
 			this.avatar = avatar;
 			var room = {};
@@ -214,7 +229,7 @@
 		},
 		isBanned: function (str) {
 			for (var i of bannedKeyWords) {
-				if (str.indexOf(i) != -1) {return true;}
+				if (str.indexOf(i) != -1) { return true; }
 			}
 			return false;
 		},
@@ -352,7 +367,7 @@
 			}
 		}, 60000);
 		ws.on("message", function (message) {
-			if (!clients[this.wsid]) {return;}
+			if (!clients[this.wsid]) { return; }
 			if (message == "heartbeat") {
 				this.beat = false;
 			} else if (this.owner) {
@@ -395,8 +410,10 @@
 				}
 				delete clients[this.wsid];
 			}
-			if (this.room) {util.updaterooms();}
-			else {util.updateclients();}
+			if (this.room) { util.updaterooms(); }
+			else { util.updateclients(); }
 		});
 	});
+
+	httpsServer.listen(8080);
 })();
