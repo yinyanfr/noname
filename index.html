@@ -5,6 +5,12 @@
 	<meta name="format-detection" content="telephone=no" />
 	<meta name="apple-mobile-web-app-capable" content="yes" />
 	<meta name="viewport" content="user-scalable=no, viewport-fit=cover" />
+	<link rel="icon" type="image/png" href="/pwa/favicon-96x96.png" sizes="96x96" />
+	<link rel="icon" type="image/svg+xml" href="/pwa/favicon.svg" />
+	<link rel="shortcut icon" href="/pwa/favicon.ico" />
+	<link rel="apple-touch-icon" sizes="180x180" href="/pwa/apple-touch-icon.png" />
+	<meta name="apple-mobile-web-app-title" content="无名杀" />
+	<link rel="manifest" href="/pwa/site.webmanifest" />
 	<title>无名杀</title>
 	<script>
 		if (typeof window.require == "function" && typeof window.process == "object" && typeof window.__dirname == "string") {
@@ -215,7 +221,7 @@
 								.catch(onerror);
 						};
 
-						game.readFile = function readFile(fileName, callback = () => {}, error = () => {}) {
+						game.readFile = function readFile(fileName, callback = () => { }, error = () => { }) {
 							fetch(`./readFile?fileName=${fileName}`)
 								.then(response => response.json())
 								.then(result => {
@@ -238,7 +244,7 @@
 								.catch(error);
 						};
 
-						game.readFileAsText = function readFileAsText(fileName, callback = () => {}, error = () => {}) {
+						game.readFileAsText = function readFileAsText(fileName, callback = () => { }, error = () => { }) {
 							fetch(`./readFileAsText?fileName=${fileName}`)
 								.then(response => response.json())
 								.then(result => {
@@ -251,7 +257,7 @@
 								.catch(error);
 						};
 
-						game.writeFile = function writeFile(data, path, name, callback = () => {}) {
+						game.writeFile = function writeFile(data, path, name, callback = () => { }) {
 							game.ensureDirectory(path, () => {
 								if (Object.prototype.toString.call(data) == "[object File]") {
 									const fileReader = new FileReader();
@@ -289,7 +295,7 @@
 							});
 						};
 
-						game.removeFile = function removeFile(fileName, callback = () => {}) {
+						game.removeFile = function removeFile(fileName, callback = () => { }) {
 							fetch(`./removeFile?fileName=${fileName}`)
 								.then(response => response.json())
 								.then(result => {
@@ -298,7 +304,7 @@
 								.catch(error);
 						};
 
-						game.getFileList = function getFileList(dir, callback = () => {}, onerror) {
+						game.getFileList = function getFileList(dir, callback = () => { }, onerror) {
 							fetch(`./getFileList?dir=${dir}`)
 								.then(response => response.json())
 								.then(result => {
@@ -314,7 +320,7 @@
 								});
 						};
 
-						game.ensureDirectory = function ensureDirectory(list, callback = () => {}, file = false) {
+						game.ensureDirectory = function ensureDirectory(list, callback = () => { }, file = false) {
 							let pathArray = typeof list == "string" ? list.split("/") : list;
 							if (file) {
 								pathArray = pathArray.slice(0, -1);
@@ -322,7 +328,7 @@
 							game.createDir(pathArray.join("/"), callback, console.error);
 						};
 
-						game.createDir = function createDir(directory, successCallback = () => {}, errorCallback = () => {}) {
+						game.createDir = function createDir(directory, successCallback = () => { }, errorCallback = () => { }) {
 							fetch(`./createDir?dir=${directory}`)
 								.then(response => response.json())
 								.then(result => {
@@ -334,7 +340,7 @@
 								})
 								.catch(errorCallback);
 						};
-						game.removeDir = function removeDir(directory, successCallback = () => {}, errorCallback = () => {}) {
+						game.removeDir = function removeDir(directory, successCallback = () => { }, errorCallback = () => { }) {
 							fetch(`./removeDir?dir=${directory}`)
 								.then(response => response.json())
 								.then(result => {

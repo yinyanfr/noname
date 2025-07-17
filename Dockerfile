@@ -1,4 +1,4 @@
-FROM node:22
+FROM node:24-alpine
 
 RUN npm install pm2 -g
 
