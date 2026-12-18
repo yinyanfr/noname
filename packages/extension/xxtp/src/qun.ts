@@ -1,0 +1,188 @@
+import { game, get, lib } from "noname";
+import { clearGrain, deferred, grain, grainCards, phaseOf } from "./runtime";
+
+function factions(): number {
+	return new Set(game.filterPlayer().map(player => player.group)).size;
+}
+
+function usedLimited(target): string[] {
+	return target.getSkills(null, false, false).filter(skill => lib.skill[skill]?.limited && target.awakenedSkills.includes(skill));
+}
+
+export const qunSkills: Record<string, any> = {
+	xxtp_yaowu: {
+		trigger: { player: "damageEnd", source: "damageSource" },
+		forced: true,
+		filter(event) {
+			return !event.xxtp_yaowu && event.source?.isIn() && event.player.isIn() && event.source.hp !== event.player.hp;
+		},
+		async content(event, trigger, player) {
+			const [source, target] = [trigger.source, trigger.player].sort((a, b) => b.hp - a.hp);
+			// 自定义事件标识而非父事件名，连环传导的同源伤害也不重新触发耀武。
+			await target.damage({ source, num: 1, nocard: true }).set("xxtp_yaowu", true);
+		},
+	},
+	xxtp_shizhan: {
+		enable: "phaseUse",
+		usable: 2,
+		filterTarget: (card, player, target) => target !== player && target.canUse({ name: "juedou", isCard: true }, player),
+		async content(event, trigger, player) {
+			await event.target.useCard({ card: { name: "juedou", isCard: true }, targets: [player] });
+		},
+	},
+	xxtp_duliang: {
+		trigger: { global: "phaseDrawBegin1" },
+		priority: 10,
+		filter: (event, player) => event.player !== player,
+		marktext: "粮",
+		intro: { content: (storage, player) => `共有${grainCards(player).length}张背面朝上的“粮”（不可查看）` },
+		onremove: clearGrain,
+		async content(event, trigger, player) {
+			// Begin1 即取得粮；通常摸牌数到 Begin2 扣除，之后替换摸牌不追回粮。
+			trigger.xxtp_duliang = (trigger.xxtp_duliang || 0) + 1;
+			const cards = get.cards(1);
+			await game.cardsGotoSpecial(cards);
+			if (!player.isIn() || !player.hasSkill("xxtp_duliang")) {
+				await game.cardsDiscard(cards);
+				return;
+			}
+			grain.set(player, grainCards(player).concat(cards));
+			player.markSkill("xxtp_duliang");
+		},
+	},
+	xxtp_duliang_reduce: {
+		trigger: { global: "phaseDrawBegin2" },
+		forced: true,
+		popup: false,
+		charlotte: true,
+		filter: (event, player) => player === game.filterPlayer()[0] && event.xxtp_duliang > 0 && !event.numFixed,
+		async content(event, trigger, player) {
+			trigger.num = Math.max(0, trigger.num - trigger.xxtp_duliang);
+		},
+	},
+	xxtp_yongsi: {
+		trigger: { player: ["phaseDrawBegin2", "phaseDiscardBegin"] },
+		forced: true,
+		filter: (event, player) => grainCards(player).length > 0 && (event.name !== "phaseDraw" || !event.numFixed),
+		async content(event, trigger, player) {
+			const count = grainCards(player).length;
+			if (trigger.name === "phaseDraw") {
+				trigger.num += count;
+			} else {
+				await player.chooseToDiscard({ prompt: `庸肆：额外弃置${count}张牌`, position: "he", selectCard: count, forced: true });
+			}
+		},
+		group: "xxtp_yongsi_rob",
+	},
+	xxtp_yongsi_rob: {
+		trigger: { player: "damageEnd" },
+		forced: true,
+		filter: (event, player) => event.source?.isIn() && event.source !== player && grainCards(player).length > 0,
+		async content(event, trigger, player) {
+			const cards = grainCards(player);
+			const card = cards.randomGet();
+			cards.splice(cards.indexOf(card), 1);
+			player.markSkill("xxtp_duliang");
+			await trigger.source.gain({ cards: [card], animate: "draw" });
+		},
+	},
+	xxtp_chengdi: {
+		trigger: { player: "phaseZhunbeiBegin" },
+		forced: true,
+		juexingji: true,
+		filter: (event, player) => !player.awakenedSkills.includes("xxtp_chengdi") && grainCards(player).length > factions(),
+		async content(event, trigger, player) {
+			const x = factions();
+			player.awakenSkill("xxtp_chengdi");
+			const cards = grainCards(player).slice();
+			grain.delete(player);
+			player.unmarkSkill("xxtp_duliang");
+			await player.gain({ cards, animate: "draw" });
+			await player.changeSkills([], ["xxtp_duliang", "xxtp_yongsi"]);
+			await player.gainMaxHp(x);
+			await player.recover(x);
+			player.addSkill("xxtp_benghuai");
+		},
+	},
+	xxtp_benghuai: {
+		trigger: { player: "phaseJieshuBegin" },
+		forced: true,
+		filter: (event, player) => game.hasPlayer(target => target.hp < player.hp),
+		async content(event, trigger, player) {
+			const result = await player.chooseControl({ controls: ["失去体力", "减少体力上限"], prompt: "崩坏：失去1点体力或减少1点体力上限" }).forResult();
+			if (result.index === 0) {
+				await player.loseHp(1);
+			} else {
+				await player.loseMaxHp(1);
+			}
+		},
+	},
+	xxtp_langxi: {
+		trigger: { player: "phaseZhunbeiBegin" },
+		limited: true,
+		direct: true,
+		async content(event, trigger, player) {
+			const result = await player.chooseTarget({ prompt: "狼袭：对一名其他角色造成2点伤害", filterTarget: lib.filter.notMe }).forResult();
+			if (result.bool) {
+				player.awakenSkill("xxtp_langxi");
+				player.logSkill("xxtp_langxi", result.targets);
+				await result.targets[0].damage({ source: player, num: 2, nocard: true });
+			}
+		},
+	},
+	xxtp_xiongsuan: {
+		enable: "phaseUse",
+		limited: true,
+		filterTarget: true,
+		async content(event, trigger, player) {
+			const target = event.target;
+			player.awakenSkill("xxtp_xiongsuan");
+			await target.damage({ source: player, num: 1, nocard: true });
+			await player.draw(3);
+			if (!target.isIn() || !player.isIn()) {
+				return;
+			}
+			const skills = usedLimited(target);
+			const controls = skills.length ? ["恢复限定技", "获得乱武"] : ["获得乱武"];
+			const result = await player.chooseControl({ controls, prompt: "凶算：选择本回合结束后的效果" }).forResult();
+			let skill: string | undefined;
+			if (result.control === "恢复限定技") {
+				const chosen = await player.chooseControl({ controls: skills, choiceList: skills.map(id => `${get.translation(id)}（${id}）`), prompt: "凶算：选择要恢复的限定技实例" }).forResult();
+				skill = chosen.control;
+			}
+			deferred.push({ phase: phaseOf(event), target, skill });
+		},
+	},
+	xxtp_luanwu: {
+		enable: "phaseUse",
+		limited: true,
+		filter: (event, player) => game.hasPlayer(target => target !== player),
+		async content(event, trigger, player) {
+			player.awakenSkill(event.skill);
+			for (const target of game.filterPlayer(current => current !== player).sortBySeat(player)) {
+				if (!target.isIn()) {
+					continue;
+				}
+				const result = await target
+					.chooseToUse({
+						prompt: "乱武：对距离最近的一名其他角色使用【杀】，否则失去1点体力",
+						filterCard(card, owner, evt) {
+							return get.name(card) === "sha" && lib.filter.filterCard(card, owner, get.event());
+						},
+						filterTarget(card, owner, current) {
+							if (current === owner || !lib.filter.filterTarget(card, owner, current)) {
+								return false;
+							}
+							const distance = get.distance(owner, current);
+							return !game.hasPlayer(other => other !== owner && get.distance(owner, other) < distance);
+						},
+					})
+					.set("addCount", false)
+					.forResult();
+				if (!result.bool && target.isIn()) {
+					await target.loseHp(1);
+				}
+			}
+		},
+	},
+};

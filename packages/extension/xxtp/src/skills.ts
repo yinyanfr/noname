@@ -1,4 +1,10 @@
-// 卡面版只用于展示；结算逻辑以后按规则集实现，不复用本体的同名技能。
+import { weiSkills } from "./wei";
+import { shuSkills } from "./shu";
+import { wuSkills } from "./wu";
+import { qunSkills } from "./qun";
+import { runtimeSkills } from "./runtime";
+
+// 展示文本采用卡面版，结算代码按规则集实现，不继承本体技能或 AI。
 const skillDescriptions = {
 	xxtp_xunxun: {
 		name: "恂恂",
@@ -110,15 +116,28 @@ const skillDescriptions = {
 	},
 };
 
-/** 仅注册技能名称与说明，不添加触发、结算、AI 或本体技能继承。 */
+const helperNames = {
+	xxtp_xunxun_end: "xxtp_xunxun",
+	xxtp_qingjian_guard: "xxtp_qingjian",
+	xxtp_paoxiao_drink: "xxtp_paoxiao",
+	xxtp_qianxi_intercept: "xxtp_qianxi",
+	xxtp_qianxi_heal: "xxtp_qianxi",
+	xxtp_tianxiang_give: "xxtp_tianxiang",
+	xxtp_yongsi_rob: "xxtp_yongsi",
+};
+
+/** 注册十二名武将的技能、独立引用技能及隐藏规则辅助技能，不注册 AI。 */
 export function createSkillPack(): NonNullable<PackageData["skill"]> {
 	return {
-		skill: Object.fromEntries(Object.keys(skillDescriptions).map(id => [id, { audio: false }])),
-		translate: Object.fromEntries(
-			Object.entries(skillDescriptions).flatMap(([id, { name, description }]) => [
+		skill: Object.fromEntries(Object.entries({ ...weiSkills, ...shuSkills, ...wuSkills, ...qunSkills, ...runtimeSkills }).map(([id, skill]) => [id, { ...skill, audio: false }])),
+		translate: Object.fromEntries([
+			...Object.entries(helperNames).map(([helper, base]) => [helper, skillDescriptions[base as keyof typeof skillDescriptions].name]),
+			["xxtp_qianxi_mark", "潜袭"],
+			["xxtp_qianxi_block", "潜袭·封色"],
+			...Object.entries(skillDescriptions).flatMap(([id, { name, description }]) => [
 				[id, name],
 				[`${id}_info`, description],
-			])
-		),
+			]),
+		]),
 	};
 }

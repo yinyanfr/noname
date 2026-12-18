@@ -1,0 +1,174 @@
+import { game, get, lib, ui } from "noname";
+import { gifts, phaseOf } from "./runtime";
+
+function discardedHearts(event, player) {
+	if (event.name === "lose" && event.getlx === false) {
+		return [];
+	}
+	// 同时弃置的 getl 聚合对象不保留花色快照，须查找对应的底层失牌事件。
+	const losses = event.name === "loseAsync" ? player.getHistory("lose", loss => loss.getParent("loseAsync") === event) : [event.getl?.(player)];
+	return [...new Set<Card>(losses.filter(loss => loss?.type === "discard").flatMap(loss => (loss.xxtp_hearts || []).filter(card => loss.cards2.includes(card) && get.position(card) === "d")))];
+}
+
+export const wuSkills: Record<string, any> = {
+	xxtp_yinghun: {
+		trigger: { player: "phaseZhunbeiBegin" },
+		direct: true,
+		filter: (event, player) => player.isDamaged(),
+		async content(event, trigger, player) {
+			const x = player.getDamagedHp();
+			while (player.isIn()) {
+				const mode = await player.chooseControl({ controls: ["摸X弃1", "摸1弃X", "cancel2"], prompt: `英魂：X=${x}，不同目标时X=${Math.max(0, x - 1)}` }).forResult();
+				if (mode.control === "cancel2") {
+					return;
+				}
+				const first = await player.chooseTarget({ prompt: "英魂：选择摸牌角色", filterTarget: true }).forResult();
+				if (!first.bool) {
+					return;
+				}
+				const second = await player.chooseTarget({ prompt: "英魂：选择弃牌角色（可以再次选择同一角色）", filterTarget: true }).forResult();
+				if (!second.bool) {
+					return;
+				}
+				const drawTarget = first.targets[0];
+				const discardTarget = second.targets[0];
+				const count = Math.max(0, x - (drawTarget === discardTarget ? 0 : 1));
+				const draw = mode.index === 0 ? count : 1;
+				const discard = mode.index === 0 ? 1 : count;
+				const previews: HTMLElement[] = [];
+				// 两次独立选择允许同一角色占用两个位置；确认前显示各项数值，不合并净牌差。
+				for (const target of new Set([drawTarget, discardTarget])) {
+					const text = `${target === drawTarget ? `+${draw}摸牌 ` : ""}${target === discardTarget ? `-${discard}弃牌` : ""}`;
+					const node = ui.create.div(".xxtp-yinghun-preview", target, text);
+					node.style.cssText = "position:absolute;left:0;top:40%;width:100%;height:auto;z-index:10;background:rgba(0,0,0,.8);color:white;text-align:center;pointer-events:none;";
+					previews.push(node);
+				}
+				let confirmed;
+				try {
+					confirmed = await player.chooseBool({ prompt: `英魂：${get.translation(drawTarget)}摸${draw}张，${get.translation(discardTarget)}弃${discard}张，是否确认？（取消重新选择）` }).forResult();
+				} finally {
+					previews.forEach(node => node.remove());
+				}
+				if (!confirmed.bool) {
+					continue;
+				}
+				player.logSkill("xxtp_yinghun", [drawTarget, discardTarget]);
+				if (draw && drawTarget.isIn()) {
+					await drawTarget.draw(draw);
+				}
+				if (discard && discardTarget.isIn()) {
+					await discardTarget.chooseToDiscard({ position: "he", selectCard: discard, forced: true, prompt: `英魂：弃置${discard}张牌` });
+				}
+				break;
+			}
+		},
+	},
+	xxtp_tianxiang: {
+		trigger: { player: "damageBegin4" },
+		direct: true,
+		filter: (event, player) => player.hasCard(card => get.suit(card, player) === "heart" && lib.filter.cardDiscardable(card, player), "he"),
+		async content(event, trigger, player) {
+			const result = await player.chooseToDiscard({ prompt: "天香：弃置一张红桃牌，防止此伤害", position: "he", selectCard: 1, filterCard: (card, owner) => get.suit(card, owner) === "heart" }).forResult();
+			if (result.bool) {
+				player.logSkill("xxtp_tianxiang");
+				trigger.cancel();
+			}
+		},
+		group: ["xxtp_tianxiang_record", "xxtp_tianxiang_give"],
+	},
+	xxtp_tianxiang_record: {
+		trigger: { player: "loseBefore" },
+		forced: true,
+		popup: false,
+		firstDo: true,
+		async content(event, trigger, player) {
+			// 在离开小乔区域之前保存红颜修正后的花色，不能在弃牌堆重算。
+			trigger.xxtp_hearts = trigger.cards.filter(card => get.suit(card, player) === "heart");
+		},
+	},
+	xxtp_tianxiang_give: {
+		trigger: { player: "loseAfter", global: ["loseAsyncAfter", "cardsDiscardAfter"] },
+		direct: true,
+		filter(event, player) {
+			return discardedHearts(event, player).length > 0 && game.hasPlayer(target => target !== player);
+		},
+		async content(event, trigger, player) {
+			const cards = discardedHearts(trigger, player);
+			const chosen = await player.chooseButton({ prompt: "天香：选择一张弃置前为红桃的牌交给其他角色", createDialog: ["天香", cards], selectButton: 1 }).forResult();
+			if (!chosen.bool) {
+				return;
+			}
+			const result = await player.chooseTarget({ prompt: "天香：选择受赠者，本回合结束后其失去1点体力", filterTarget: lib.filter.notMe }).forResult();
+			if (!result.bool || get.position(chosen.links[0]) !== "d") {
+				return;
+			}
+			const target = result.targets[0];
+			player.logSkill("xxtp_tianxiang", target);
+			const phase = phaseOf(trigger);
+			const gaining = target.gain({ cards: chosen.links, animate: "gain2" });
+			await gaining;
+			// 获得后立即转移出去仍算受赠；被取消的获得事件不登记体力流失。
+			if (target.getHistory("gain").includes(gaining) && gaining.getg(target).length) {
+				if (!gifts.has(phase)) {
+					gifts.set(phase, new Set());
+				}
+				gifts.get(phase)!.add(target);
+			}
+		},
+	},
+	xxtp_hongyan: {
+		locked: true,
+		mod: {
+			suit(card, suit) {
+				if (suit === "spade") {
+					return "heart";
+				}
+			},
+		},
+	},
+	xxtp_piaoling: {
+		trigger: { player: "phaseEnd" },
+		limited: true,
+		direct: true,
+		async content(event, trigger, player) {
+			const result = await player.chooseTarget({ prompt: "飘零：令一名其他角色永久获得红颜", filterTarget: lib.filter.notMe }).forResult();
+			if (result.bool) {
+				player.awakenSkill("xxtp_piaoling");
+				player.logSkill("xxtp_piaoling", result.targets);
+				const target = result.targets[0];
+				const alreadyHas = target.getSkills(null, false, false).some(id => id === "xxtp_hongyan" || lib.translate[id] === "红颜");
+				if (!alreadyHas) {
+					target.addSkill("xxtp_hongyan");
+				}
+			}
+		},
+	},
+	xxtp_fenming: {
+		enable: "phaseUse",
+		usable: 1,
+		filter: (event, player) => player.hasUseTarget({ name: "tiesuo", isCard: true }),
+		async content(event, trigger, player) {
+			const result = await player
+				.chooseUseTarget({ card: { name: "tiesuo", isCard: true }, forced: true, nopopup: true })
+				.set("oncard", (card, owner) => {
+					get.event().directHit.addArray(game.players);
+				})
+				.forResult();
+			if (result.bool && !result.targets?.includes(player) && player.isIn()) {
+				await player.link(true);
+			}
+		},
+	},
+	xxtp_duanxie: {
+		trigger: { player: "phaseJieshuBegin" },
+		filter: (event, player) => game.hasPlayer(target => target.isLinked() && target.countDiscardableCards(player, "he") > 0),
+		async content(event, trigger, player) {
+			const targets = game.filterPlayer(target => target.isLinked()).sortBySeat(player);
+			for (const target of targets) {
+				if (target.isIn() && target.countDiscardableCards(player, "he")) {
+					await player.discardPlayerCard({ target, position: "he", forced: true });
+				}
+			}
+		},
+	},
+};
