@@ -3,8 +3,9 @@ import { shuSkills } from "./shu";
 import { wuSkills } from "./wu";
 import { qunSkills } from "./qun";
 import { runtimeSkills } from "./runtime";
+import { installSkillAI } from "./ai";
 
-// 展示文本采用卡面版，结算代码按规则集实现，不继承本体技能或 AI。
+// 展示文本采用卡面版，结算代码按规则集实现；策略独立维护，不继承本体技能。
 const skillDescriptions = {
 	xxtp_xunxun: {
 		name: "恂恂",
@@ -126,10 +127,12 @@ const helperNames = {
 	xxtp_yongsi_rob: "xxtp_yongsi",
 };
 
-/** 注册十二名武将的技能、独立引用技能及隐藏规则辅助技能，不注册 AI。 */
+/** 注册十二名武将的技能、独立引用技能、AI 及隐藏规则辅助技能。 */
 export function createSkillPack(): NonNullable<PackageData["skill"]> {
+	const skills = { ...weiSkills, ...shuSkills, ...wuSkills, ...qunSkills, ...runtimeSkills };
+	installSkillAI(skills);
 	return {
-		skill: Object.fromEntries(Object.entries({ ...weiSkills, ...shuSkills, ...wuSkills, ...qunSkills, ...runtimeSkills }).map(([id, skill]) => [id, { ...skill, audio: false }])),
+		skill: Object.fromEntries(Object.entries(skills).map(([id, skill]) => [id, { ...skill, audio: false }])),
 		translate: Object.fromEntries([
 			...Object.entries(helperNames).map(([helper, base]) => [helper, skillDescriptions[base as keyof typeof skillDescriptions].name]),
 			["xxtp_qianxi_mark", "潜袭"],

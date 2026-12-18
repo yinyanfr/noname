@@ -1,5 +1,6 @@
 import { game, get, lib } from "noname";
 import { clearGrain, deferred, grain, grainCards, phaseOf } from "./runtime";
+import * as xai from "./ai";
 
 function factions(): number {
 	return new Set(game.filterPlayer().map(player => player.group)).size;
@@ -34,6 +35,7 @@ export const qunSkills: Record<string, any> = {
 		trigger: { global: "phaseDrawBegin1" },
 		priority: 10,
 		filter: (event, player) => event.player !== player,
+		check: (event, player) => xai.levyCheck(event, player),
 		marktext: "粮",
 		intro: { content: (storage, player) => `共有${grainCards(player).length}张背面朝上的“粮”（不可查看）` },
 		onremove: clearGrain,
@@ -109,7 +111,7 @@ export const qunSkills: Record<string, any> = {
 		forced: true,
 		filter: (event, player) => game.hasPlayer(target => target.hp < player.hp),
 		async content(event, trigger, player) {
-			const result = await player.chooseControl({ controls: ["失去体力", "减少体力上限"], prompt: "崩坏：失去1点体力或减少1点体力上限" }).forResult();
+			const result = await player.chooseControl({ controls: ["失去体力", "减少体力上限"], prompt: "崩坏：失去1点体力或减少1点体力上限", ai: () => (player.maxHp > player.hp && (player.hp <= 2 || player.maxHp - player.hp >= 2) ? 1 : 0) }).forResult();
 			if (result.index === 0) {
 				await player.loseHp(1);
 			} else {
@@ -122,7 +124,7 @@ export const qunSkills: Record<string, any> = {
 		limited: true,
 		direct: true,
 		async content(event, trigger, player) {
-			const result = await player.chooseTarget({ prompt: "狼袭：对一名其他角色造成2点伤害", filterTarget: lib.filter.notMe }).forResult();
+			const result = await player.chooseTarget({ prompt: "狼袭：对一名其他角色造成2点伤害", filterTarget: lib.filter.notMe, ai: target => xai.damageValue(player, target, player, 2) - 1.8 }).forResult();
 			if (result.bool) {
 				player.awakenSkill("xxtp_langxi");
 				player.logSkill("xxtp_langxi", result.targets);
@@ -144,10 +146,11 @@ export const qunSkills: Record<string, any> = {
 			}
 			const skills = usedLimited(target);
 			const controls = skills.length ? ["恢复限定技", "获得乱武"] : ["获得乱武"];
-			const result = await player.chooseControl({ controls, prompt: "凶算：选择本回合结束后的效果" }).forResult();
+			const reset = xai.deferredChoice(player, target, skills);
+			const result = await player.chooseControl({ controls, prompt: "凶算：选择本回合结束后的效果", ai: () => (reset ? "恢复限定技" : "获得乱武") }).forResult();
 			let skill: string | undefined;
 			if (result.control === "恢复限定技") {
-				const chosen = await player.chooseControl({ controls: skills, choiceList: skills.map(id => `${get.translation(id)}（${id}）`), prompt: "凶算：选择要恢复的限定技实例" }).forResult();
+				const chosen = await player.chooseControl({ controls: skills, choiceList: skills.map(id => `${get.translation(id)}（${id}）`), prompt: "凶算：选择要恢复的限定技实例", ai: () => reset || skills[0] }).forResult();
 				skill = chosen.control;
 			}
 			deferred.push({ phase: phaseOf(event), target, skill });
@@ -176,6 +179,7 @@ export const qunSkills: Record<string, any> = {
 							const distance = get.distance(owner, current);
 							return !game.hasPlayer(other => other !== owner && get.distance(owner, other) < distance);
 						},
+						ai2: current => xai.damageValue(target, current, target) - 0.7 - xai.loseHpValue(target, target),
 					})
 					.set("addCount", false)
 					.forResult();

@@ -1,5 +1,6 @@
 import { _status, game, get, lib, ui } from "noname";
 import { ambushes, clearAmbushes, recoveries } from "./runtime";
+import * as xai from "./ai";
 
 const shaConversion = {
 	enable: ["chooseToUse", "chooseToRespond"],
@@ -35,7 +36,7 @@ export const shuSkills: Record<string, any> = {
 		async content(event, trigger, player) {
 			player.awakenSkill("xxtp_danxin");
 			await player.gainMaxHp(1);
-			const result = await player.chooseControl({ controls: ["回复体力", "摸两张牌"], prompt: "丹心：回复1点体力或摸两张牌" }).forResult();
+			const result = await player.chooseControl({ controls: ["回复体力", "摸两张牌"], prompt: "丹心：回复1点体力或摸两张牌", ai: () => (player.isDamaged() && (player.hp <= 2 || -xai.loseHpValue(player, player) > xai.drawValue(player, player, 2)) ? 0 : 1) }).forResult();
 			if (result.index === 0) {
 				await player.recover(1);
 			} else {
@@ -106,6 +107,7 @@ export const shuSkills: Record<string, any> = {
 	},
 	xxtp_qianxi: {
 		trigger: { player: "phaseUseBegin" },
+		check: () => true,
 		async content(event, trigger, player) {
 			await player.draw(1);
 			for (let i = 0; i < 2 && player.countCards("h") && player.isIn(); i++) {
@@ -116,6 +118,8 @@ export const shuSkills: Record<string, any> = {
 						selectCard: 1,
 						filterCard: true,
 						filterTarget: (card, owner, target) => owner !== target && !ambushes.has(target),
+						ai1: card => Math.max(-1, ...game.filterPlayer(target => target !== player && !ambushes.has(target)).map(target => xai.ambushTarget(player, target))) * 3 - xai.cardCost(card, player),
+						ai2: target => xai.ambushTarget(player, target),
 					})
 					.forResult();
 				if (!result.bool) {
@@ -123,13 +127,16 @@ export const shuSkills: Record<string, any> = {
 				}
 				const target = result.targets[0];
 				const card = result.cards[0];
+				const color = get.color(card, false);
 				await player.lose({ cards: [card], position: ui.special, toStorage: true, visible: false });
 				// 失牌触发结算后再次检查目标，不能把标记留在死亡角色身上。
 				if (!player.isIn() || !target.isIn() || !player.hasSkill("xxtp_qianxi") || ambushes.has(target)) {
 					await game.cardsDiscard([card]);
 					continue;
 				}
-				ambushes.set(target, { owner: player, card });
+				const entry = { owner: player, card };
+				ambushes.set(target, entry);
+				xai.rememberAmbush(entry, color || "");
 				target.markSkill("xxtp_qianxi_mark");
 			}
 		},
@@ -138,6 +145,7 @@ export const shuSkills: Record<string, any> = {
 	},
 	xxtp_qianxi_intercept: {
 		trigger: { global: ["useCard", "respond"] },
+		check: (event, player) => xai.ambushCheck(event, player),
 		filter(event, player) {
 			return ambushes.get(event.player)?.owner === player && event.player !== _status.currentPhase && ["red", "black"].includes(get.color(event.card, event.player) || "");
 		},
@@ -177,6 +185,7 @@ export const shuSkills: Record<string, any> = {
 	},
 	xxtp_qianxi_heal: {
 		trigger: { global: "recoverAfter" },
+		check: (event, player) => xai.ambushHeal(event, player),
 		filter: (event, player) => ambushes.get(event.player)?.owner === player,
 		async content(event, trigger, player) {
 			const entry = ambushes.get(trigger.player);

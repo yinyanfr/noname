@@ -1,5 +1,6 @@
 import { game, get, lib, ui } from "noname";
 import { gifts, phaseOf } from "./runtime";
+import * as xai from "./ai";
 
 function discardedHearts(event, player) {
 	if (event.name === "lose" && event.getlx === false) {
@@ -17,16 +18,17 @@ export const wuSkills: Record<string, any> = {
 		filter: (event, player) => player.isDamaged(),
 		async content(event, trigger, player) {
 			const x = player.getDamagedHp();
+			const plan = xai.yinghunPlan(player, x);
 			while (player.isIn()) {
-				const mode = await player.chooseControl({ controls: ["摸X弃1", "摸1弃X", "cancel2"], prompt: `英魂：X=${x}，不同目标时X=${Math.max(0, x - 1)}` }).forResult();
+				const mode = await player.chooseControl({ controls: ["摸X弃1", "摸1弃X", "cancel2"], prompt: `英魂：X=${x}，不同目标时X=${Math.max(0, x - 1)}`, ai: () => (plan.score > 0 ? plan.mode : 2) }).forResult();
 				if (mode.control === "cancel2") {
 					return;
 				}
-				const first = await player.chooseTarget({ prompt: "英魂：选择摸牌角色", filterTarget: true }).forResult();
+				const first = await player.chooseTarget({ prompt: "英魂：选择摸牌角色", filterTarget: lib.filter.all, ai: target => (target === plan.draw ? 1 : -1) }).forResult();
 				if (!first.bool) {
 					return;
 				}
-				const second = await player.chooseTarget({ prompt: "英魂：选择弃牌角色（可以再次选择同一角色）", filterTarget: true }).forResult();
+				const second = await player.chooseTarget({ prompt: "英魂：选择弃牌角色（可以再次选择同一角色）", filterTarget: lib.filter.all, ai: target => (target === plan.discard ? 1 : -1) }).forResult();
 				if (!second.bool) {
 					return;
 				}
@@ -45,7 +47,7 @@ export const wuSkills: Record<string, any> = {
 				}
 				let confirmed;
 				try {
-					confirmed = await player.chooseBool({ prompt: `英魂：${get.translation(drawTarget)}摸${draw}张，${get.translation(discardTarget)}弃${discard}张，是否确认？（取消重新选择）` }).forResult();
+					confirmed = await player.chooseBool({ prompt: `英魂：${get.translation(drawTarget)}摸${draw}张，${get.translation(discardTarget)}弃${discard}张，是否确认？（取消重新选择）`, ai: () => true }).forResult();
 				} finally {
 					previews.forEach(node => node.remove());
 				}
@@ -68,7 +70,7 @@ export const wuSkills: Record<string, any> = {
 		direct: true,
 		filter: (event, player) => player.hasCard(card => get.suit(card, player) === "heart" && lib.filter.cardDiscardable(card, player), "he"),
 		async content(event, trigger, player) {
-			const result = await player.chooseToDiscard({ prompt: "天香：弃置一张红桃牌，防止此伤害", position: "he", selectCard: 1, filterCard: (card, owner) => get.suit(card, owner) === "heart" }).forResult();
+			const result = await player.chooseToDiscard({ prompt: "天香：弃置一张红桃牌，防止此伤害", position: "he", selectCard: 1, filterCard: (card, owner) => get.suit(card, owner) === "heart", ai: card => -xai.damageValue(player, player, trigger.source, trigger.num, trigger.nature) * 5 - xai.cardCost(card, player) }).forResult();
 			if (result.bool) {
 				player.logSkill("xxtp_tianxiang");
 				trigger.cancel();
@@ -94,11 +96,11 @@ export const wuSkills: Record<string, any> = {
 		},
 		async content(event, trigger, player) {
 			const cards = discardedHearts(trigger, player);
-			const chosen = await player.chooseButton({ prompt: "天香：选择一张弃置前为红桃的牌交给其他角色", createDialog: ["天香", cards], selectButton: 1 }).forResult();
+			const chosen = await player.chooseButton({ prompt: "天香：选择一张弃置前为红桃的牌交给其他角色", createDialog: ["天香", cards], selectButton: 1, ai: button => Math.max(-1, ...game.filterPlayer(target => target !== player).map(target => xai.giftScore(player, target, button.link, trigger))) }).forResult();
 			if (!chosen.bool) {
 				return;
 			}
-			const result = await player.chooseTarget({ prompt: "天香：选择受赠者，本回合结束后其失去1点体力", filterTarget: lib.filter.notMe }).forResult();
+			const result = await player.chooseTarget({ prompt: "天香：选择受赠者，本回合结束后其失去1点体力", filterTarget: lib.filter.notMe, ai: target => xai.giftScore(player, target, chosen.links[0], trigger) }).forResult();
 			if (!result.bool || get.position(chosen.links[0]) !== "d") {
 				return;
 			}
@@ -131,7 +133,7 @@ export const wuSkills: Record<string, any> = {
 		limited: true,
 		direct: true,
 		async content(event, trigger, player) {
-			const result = await player.chooseTarget({ prompt: "飘零：令一名其他角色永久获得红颜", filterTarget: lib.filter.notMe }).forResult();
+			const result = await player.chooseTarget({ prompt: "飘零：令一名其他角色永久获得红颜", filterTarget: lib.filter.notMe, ai: target => xai.hongyanScore(player, target) }).forResult();
 			if (result.bool) {
 				player.awakenSkill("xxtp_piaoling");
 				player.logSkill("xxtp_piaoling", result.targets);
@@ -148,11 +150,13 @@ export const wuSkills: Record<string, any> = {
 		usable: 1,
 		filter: (event, player) => player.hasUseTarget({ name: "tiesuo", isCard: true }),
 		async content(event, trigger, player) {
+			const plan = xai.fenmingPlan(player);
 			const result = await player
 				.chooseUseTarget({ card: { name: "tiesuo", isCard: true }, forced: true, nopopup: true })
 				.set("oncard", (card, owner) => {
 					get.event().directHit.addArray(game.players);
 				})
+				.set("ai", target => (plan.targets.includes(target) ? 1 : -1))
 				.forResult();
 			if (result.bool && !result.targets?.includes(player) && player.isIn()) {
 				await player.link(true);
@@ -162,6 +166,7 @@ export const wuSkills: Record<string, any> = {
 	xxtp_duanxie: {
 		trigger: { player: "phaseJieshuBegin" },
 		filter: (event, player) => game.hasPlayer(target => target.isLinked() && target.countDiscardableCards(player, "he") > 0),
+		check: (event, player) => game.filterPlayer(target => target.isLinked()).reduce((sum, target) => sum + xai.discardValue(player, target), 0) > 0.2,
 		async content(event, trigger, player) {
 			const targets = game.filterPlayer(target => target.isLinked()).sortBySeat(player);
 			for (const target of targets) {
