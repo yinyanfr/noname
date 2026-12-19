@@ -1,8 +1,9 @@
 import { game, lib } from "noname";
 import info from "../info.json";
 import { createCharacterPack, portraitFiles, registerCharacterReplacements } from "./characters";
-import { createSkillPack } from "./skills";
+import { createSkillPack, dynamicTranslate } from "./skills";
 import portraitStyles from "./portraits.css?inline";
+import { registerLuanwu } from "./runtime";
 
 export const type = "extension";
 
@@ -13,6 +14,9 @@ export default function (): importExtensionConfig {
 		editable: false,
 		connect: false,
 		content() {
+			Object.assign(lib.dynamicTranslate, dynamicTranslate);
+			// 录像先恢复定义和显示文本，后续 storage/markSkill 帧只恢复状态，不重新授权。
+			Object.assign(game.videoContent, { xxtp_luanwu_register: (player: Player, id: string) => registerLuanwu(id) });
 			lib.namePrefix.set("下", { color: "#7dd3fc", nature: "watermm" });
 			if (!document.getElementById("xxtp-portraits")) {
 				lib.init.sheet(portraitStyles).id = "xxtp-portraits";

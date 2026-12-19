@@ -119,7 +119,7 @@ export const weiSkills: Record<string, any> = {
 		trigger: { global: "damageBegin4" },
 		check: (event, player) => xai.guardCheck(event, player),
 		filter(event, player) {
-			return event.player !== player && (event.num > 1 || event.player.countCards("h") > player.countCards("h")) && !event.xxtp_guards?.includes(player);
+			return event.player !== player && event.num > 1 && !event.xxtp_guards?.includes(player);
 		},
 		async content(event, trigger, player) {
 			// 修改同一个伤害事件，不重建伤害；每名承伤者在该事件中只接替一次，防止多夏侯惇循环。

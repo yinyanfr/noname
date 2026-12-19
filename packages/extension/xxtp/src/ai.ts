@@ -1,5 +1,5 @@
 import { _status, game, get, lib, ui } from "noname";
-import { ambushes, gifts, grainCards, phaseOf } from "./runtime";
+import { ambushes, grainCards, phaseOf, tianxiangGiving, tianxiangHistory, tianxiangPending, tianxiangRecipientId } from "./runtime";
 
 // 仅在埋牌时记录当时已知的颜色；以后只按标记实例查记忆，绝不读取背面实体牌。
 const ambushMemory = new WeakMap<object, string>();
@@ -113,7 +113,7 @@ export function loseHpValue(observer: Player, target: Player, count = 1): number
 export function damageValue(observer: Player, target: Player, source?: Player, count = 1, nature?: string, follow = true): number {
 	const actual = Math.max(0, count - (target.hujia || 0));
 	let value = loseHpValue(observer, target, actual);
-	if (target.hasSkill("xxtp_tianxiang") && target.countCards("h")) {
+	if (tianxiangProtection(observer, target)) {
 		value *= 0.55;
 	}
 	if (target.hp > actual) {
@@ -141,6 +141,14 @@ export function damageValue(observer: Player, target: Player, source?: Player, c
 		}
 	}
 	return value;
+}
+
+function tianxiangProtection(observer: Player, target: Player): boolean {
+	if (!target.hasSkill("xxtp_tianxiang")) {
+		return false;
+	}
+	// 失去红颜后，本人的黑桃不再虚构为可用防伤材料；他人只查手牌数和公开装备。
+	return observer === target ? target.hasCard(card => get.suit(card, target) === "heart" && lib.filter.cardDiscardable(card, target), "he") : target.countCards("h") > 0 || target.getCards("e").some(card => get.suit(card, target) === "heart");
 }
 
 /** 响应量只对本人读取手牌；他人按牌数和公开转换能力估计。 */
@@ -200,7 +208,11 @@ export function giveCardScore(card: Card, player: Player): number {
 
 export function guardCheck(event: GameEvent, player: Player): boolean {
 	const target = event.player;
-	if (relation(player, target) <= 0) {
+	if (event.num <= 1 || target === player || relation(player, target) <= 0) {
+		return false;
+	}
+	const needed = Math.max(0, event.num - (player.hujia || 0)) - player.hp + 1;
+	if (needed > 0 && player.getCards("h").filter(card => ["tao", "jiu"].includes(get.name(card, player) || "") && lib.filter.cardSavable(card, player, player)).length < needed) {
 		return false;
 	}
 	const original = damageValue(player, target, event.source, event.num, event.nature);
@@ -339,17 +351,34 @@ export function yinghunPlan(player: Player, x: number): YinghunPlan {
 }
 
 export function giftScore(player: Player, target: Player, card: Card, event: GameEvent): number {
-	const registered = gifts.get(phaseOf(event))?.has(target);
+	if (!tianxiangGiving(player)) {
+		return -Infinity;
+	}
+	const registered = tianxiangPending(target, phaseOf(event));
 	const value = cardCost(card, target) / 5;
-	return relation(player, target) * value + (registered ? 0 : loseHpValue(player, target)) * 0.85;
+	let score = relation(player, target) * value + (registered ? 0 : loseHpValue(player, target)) * 0.85;
+	if (!player.awakenedSkills.includes("xxtp_piaoling") && player.hasSkill("xxtp_piaoling")) {
+		const unseen = game.filterPlayer(current => current !== player && !tianxiangHistory(player).includes(tianxiangRecipientId(current)));
+		// 只惩罚首次覆盖；死亡可能自然收窄条件，但不预先把低血角色当作已经死亡。
+		if (unseen.includes(target)) {
+			const natural = unseen.filter(current => current.hp <= 1).length * 0.15;
+			score -= (unseen.length === 1 ? 1.1 : 0.25 / unseen.length) * (1 - Math.min(0.5, natural));
+		}
+	}
+	return score;
 }
 
-export function hongyanScore(player: Player, target: Player): number {
-	if (target.getSkills(null, false, false).some(id => id === "xxtp_hongyan" || lib.translate[id] === "红颜")) {
-		return -1;
-	}
-	const synergy = target.hasSkill("xxtp_tianxiang") || target.hasSkill("tianxiang") ? 2 : target.getCards("j").some(card => card.name === "shandian") ? 1.5 : 0.35;
-	return relation(player, target) * synergy - 0.25;
+/** 比较失去赠牌输出与失去黑桃转红桃，不假设红颜恒定提供双倍材料。 */
+export function piaolingChoice(player: Player): number {
+	const cards = player.getCards("he");
+	const hearts = cards.filter(card => card.suit === "heart").length;
+	const spades = cards.filter(card => card.suit === "spade").length;
+	const enemies = game.filterPlayer(target => relation(player, target) < -0.3);
+	const pressure = enemies.reduce((sum, target) => sum + (target.canUse({ name: "sha", isCard: true }, player, false) ? 0.6 + Math.min(4, target.countCards("h")) * 0.12 : 0.2), 0);
+	const friendlyOutput = game.filterPlayer(target => target !== player && relation(player, target) > 0.3).reduce((sum, target) => sum + Math.min(4, target.countCards("h")) * 0.2, 0);
+	const defense = pressure * (player.hp <= 2 ? 1.6 : 0.8) + spades * 0.55 + (player === game.zhu ? 0.8 : 0) + (player.getCards("j").some(card => card.name === "shandian") ? 0.8 : 0);
+	const offense = enemies.reduce((sum, target) => sum + (target.hp <= 1 ? 2.5 : target.hp === 2 ? 1.3 : 0.5), 0) * clamp((hearts + 1) / 2, 0.5, 1.5);
+	return offense - friendlyOutput > defense ? 1 : 0;
 }
 
 export function chainScore(player: Player, target: Player): number {
@@ -402,40 +431,114 @@ export function levyCheck(event: GameEvent, player: Player): boolean {
 	return score > 0;
 }
 
-export function limitedValue(target: Player, id: string): number {
+export function limitedValue(target: Player, id: string, observer: Player = target): number {
 	if (id === "xxtp_xiongsuan") {
-		return target.hp >= 3 ? 3.5 : target.hp === 2 ? 1.5 : 0.2;
+		const capacity = clamp((target.hp + 2 - target.countCards("h")) / 3, 0.15, 1);
+		return (target.hp >= 3 ? 4.8 : target.hp === 2 ? 2 : 0.3) * capacity;
 	}
 	if (id === "xxtp_langxi") {
-		return 2.8;
+		return Math.max(1.2, ...game.filterPlayer(current => current !== target).map(current => damageValue(observer, current, target, 2) * relation(observer, target) * 0.65));
 	}
-	if (id === "xxtp_piaoling") {
-		return 0.8;
-	}
-	return id.startsWith("xxtp_luanwu") ? 2 : 1.8;
+	return id.startsWith("xxtp_luanwu") || id === "luanwu" || id === "reluanwu" ? 3 : 1.8;
 }
 
 export function deferredChoice(player: Player, target: Player, skills: string[]): string | undefined {
 	if (!skills.length) {
 		return;
 	}
-	const scores = skills.map(id => relation(player, target) * limitedValue(target, id));
+	const scores = skills.map(id => relation(player, target) * limitedValue(target, id, player));
 	const best = bestIndex(scores);
-	return scores[best] >= relation(player, target) * 2 ? skills[best] : undefined;
+	return scores[best] >= relation(player, target) * 3 ? skills[best] : undefined;
 }
 
-export function xiongsuanValue(player: Player, target: Player): number {
-	let future = relation(player, target) * 2;
-	const skills = target.getSkills(null, false, false).filter(id => lib.skill[id]?.limited && (target.awakenedSkills.includes(id) || (target === player && id === "xxtp_xiongsuan")));
-	for (const id of skills) {
-		future = Math.max(future, relation(player, target) * limitedValue(target, id));
+/** 合法可见信息下的保守死亡概率近似：进濒死不等于已击杀，不看他人暗牌。 */
+export function deathEstimate(observer: Player, target: Player, count = 1): number {
+	const actual = Math.max(0, count - (target.hujia || 0));
+	if (actual < target.hp || actual === 0) {
+		return 0;
 	}
-	// 不用未来三张牌支付自身濒死；延迟前已登记的天香失血也要计入风险。
-	const delayed = [...gifts.values()].some(set => set.has(target)) ? 1 : 0;
+	let survive = 0;
+	if (target === observer) {
+		const needed = actual - target.hp + 1;
+		const rescue = target.getCards("h").filter(card => ["tao", "jiu"].includes(get.name(card, target) || "") && lib.filter.cardSavable(card, target, target)).length;
+		if (rescue >= needed) {
+			return 0;
+		}
+	} else {
+		survive = 1 - Math.pow(0.85, target.countCards("h"));
+	}
+	for (const other of game.filterPlayer(current => current !== target)) {
+		const sympathy = relation(observer, other) * relation(observer, target);
+		// 阵营不明时仍保留救援可能；自己的救援牌只有本人决策时才可读取。
+		const willing = sympathy > 0.15 || (target === game.zhu && Math.abs(relation(observer, other)) < 0.3) ? 0.8 : sympathy < -0.3 ? 0.1 : 0.45;
+		const chance = other === observer ? (other.getCards("h").some(card => get.name(card, other) === "tao" && lib.filter.cardSavable(card, other, target)) ? willing : 0) : (1 - Math.pow(0.92, other.countCards("h"))) * willing;
+		survive = 1 - (1 - survive) * (1 - chance);
+	}
+	// 公开防伤、代伤、锁血/濒死能力不能按“1血必死”处理。未知组合仍只是近似。
+	if (tianxiangProtection(observer, target)) {
+		survive = Math.max(survive, 0.65);
+	}
+	const safeguards = ["buqu", "oldbuqu", "rebuqu", "niepan", "sbuqu", "fuli"];
+	if (safeguards.some(id => target.hasSkill(id))) {
+		survive = Math.max(survive, 0.85);
+	}
+	if (actual > 1 && game.hasPlayer(current => current !== target && current.hasSkill("xxtp_qingjian") && relation(observer, current) * relation(observer, target) > 0.15 && current.hp > actual)) {
+		survive = Math.max(survive, 0.75);
+	}
+	return clamp(1 - survive, 0, 1);
+}
+
+/** 狼袭保留机会成本，但不强制留到残局；警惕卖血和未消耗的觉醒/救命能力。 */
+export function langxiValue(player: Player, target: Player): number {
+	const kill = deathEstimate(player, target, 2);
+	const awakening = target.getSkills(null, false, false).some(id => lib.skill[id]?.juexingji && !target.awakenedSkills.includes(id));
+	const counter = relation(player, target) < 0 && awakening && target.hp > 2 ? 0.7 : 0;
+	return damageValue(player, target, player, 2) * (target.hp <= 2 ? 0.25 + 0.75 * kill : 1) - counter - 1.8;
+}
+
+/** 凶算先比较保留、长期资源与死亡/存活两路径；摸牌后仍重新选择具体分支。 */
+export function xiongsuanValue(player: Player, target: Player): number {
+	const side = relation(player, target);
+	let future = side * 3;
+	const skills = target.getSkills(null, false, false).filter(id => lib.skill[id]?.limited && !lib.skill[id]?.juexingji && (target.awakenedSkills.includes(id) || (target === player && id === "xxtp_xiongsuan")));
+	for (const id of skills) {
+		future = Math.max(future, side * limitedValue(target, id, player));
+	}
+	const delayed = tianxiangPending(target) ? 1 : 0;
 	if (target === player && player.hp <= 1 + delayed) {
 		return -10;
 	}
-	return damageValue(player, target, player) + drawValue(player, player, 3) + (target.hp > 1 + delayed ? future * 0.75 : 0) - 1.2;
+	const reserve = game.players.length > 3 ? 2.8 : 1.5;
+	const draw = drawValue(player, player, 3);
+	const danger = game.filterPlayer(current => relation(player, current) < -0.3 && current.canUse({ name: "sha", isCard: true }, player, false)).length;
+	if (target === player) {
+		const healing = player.getCards("h").some(card => get.name(card, player) === "tao") ? 0.6 : 0;
+		const risk = player.hp <= 2 ? danger * 0.65 : danger * 0.15;
+		return damageValue(player, target, player) + draw + future * 0.8 + healing - reserve - risk;
+	}
+	if (side > 0.3) {
+		return damageValue(player, target, player) + draw + (target.hp > 1 + delayed ? future * 0.7 : 0) - reserve - 0.6;
+	}
+	if (side >= -0.3) {
+		return -reserve;
+	}
+	const kill = deathEstimate(player, target);
+	const endgame = game.players.length <= 3;
+	// 关键干预仅看公开攻击窗口，不以“目标是主公”单独放行。
+	const core = game.zhu;
+	const emergency = core && core !== target && relation(player, core) > 0.5 && core.hp <= 1 && target.countCards("h") >= 3 && target.canUse({ name: "sha", isCard: true }, core, false);
+	if (!endgame && !emergency && kill < 0.8) {
+		return -reserve;
+	}
+	const rawDamage = damageValue(player, target, player);
+	const death = rawDamage + (target === game.zhu && player.identity === "fan" ? 12 : 2);
+	// 存活分支不能拿濒死死亡奖金；敌方的新能力按其可择机使用计价。
+	const survival = -side * 1.4 + future * 1.25;
+	let cheaper = 0;
+	if (player.getCards("h").some(card => ["sha", "juedou", "huogong"].includes(get.name(card, player) || "") && player.canUse(card, target))) {
+		cheaper = 2.5;
+	}
+	return kill * death + (1 - kill) * survival + draw - reserve - cheaper - (emergency ? 0 : 1);
 }
 
 /** 乱武局部期望：最近目标按每名被要求者自己的关系选择，拒绝则纯失血。 */
@@ -489,7 +592,7 @@ export function installSkillAI(skills: Record<string, any>): void {
 		xxtp_qianxi: { threaten: 1.5 },
 		xxtp_yinghun: { maixie: true, threaten: (player: Player, target: Player) => 1 + target.getDamagedHp() * 0.3 },
 		xxtp_tianxiang: { threaten: 0.8 },
-		xxtp_piaoling: { combo: "xxtp_hongyan" },
+		xxtp_piaoling: { combo: "xxtp_tianxiang" },
 		xxtp_fenming: { order: 5, result: { player: (player: Player) => fenmingValue(player) } },
 		xxtp_duanxie: { threaten: 1.2 },
 		xxtp_yaowu: {

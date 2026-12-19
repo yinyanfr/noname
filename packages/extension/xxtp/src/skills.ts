@@ -5,7 +5,7 @@ import { qunSkills } from "./qun";
 import { runtimeSkills } from "./runtime";
 import { installSkillAI } from "./ai";
 
-// 展示文本采用卡面版，结算代码按规则集实现；策略独立维护，不继承本体技能。
+// 展示与结算以试玩增量补丁优先，其余采用原卡面/规则集；不改写设计原稿。
 const skillDescriptions = {
 	xxtp_xunxun: {
 		name: "恂恂",
@@ -21,7 +21,7 @@ const skillDescriptions = {
 	},
 	xxtp_qingjian: {
 		name: "清俭",
-		description: "当你于摸牌阶段外获得牌后，你可以将任意数量的手牌交给一名其他角色。其他角色即将受到伤害时，若伤害值大于1或其手牌数大于你，你可以代替其受到此伤害。",
+		description: "当你于摸牌阶段外获得牌后，你可以将任意数量的手牌交给一名其他角色。其他角色即将受到伤害时，若伤害值大于1，你可以代替其受到此伤害。",
 	},
 	xxtp_luoyi: {
 		name: "裸衣",
@@ -57,7 +57,7 @@ const skillDescriptions = {
 	},
 	xxtp_tianxiang: {
 		name: "天香",
-		description: "当你受到伤害时，你可以弃置一张红桃牌，防止此伤害。当你弃置牌后，你可以将其中一张在弃置前为红桃的牌交给一名其他角色。此回合结束后，因〖天香〗获得过牌的角色各失去1点体力。",
+		description: "①当你受到伤害时，你可以弃置一张红桃牌，防止此伤害。②当你弃置牌后，你可以将其中一张在弃置前为红桃的牌交给一名其他角色。此回合结束后，因〖天香〗的此项效果获得过牌的角色各失去1点体力。",
 	},
 	xxtp_hongyan: {
 		name: "红颜",
@@ -65,7 +65,7 @@ const skillDescriptions = {
 	},
 	xxtp_piaoling: {
 		name: "飘零",
-		description: "限定技，回合结束时，你可以令一名其他角色获得〖红颜〗。",
+		description: "觉醒技，准备阶段开始时，若所有其他存活角色均曾因你〖天香〗的第二项效果获得牌，你须选择一项：①令〖天香〗失去第二项效果；②失去〖红颜〗。",
 	},
 	xxtp_fenming: {
 		name: "奋命",
@@ -137,6 +137,8 @@ export function createSkillPack(): NonNullable<PackageData["skill"]> {
 			...Object.entries(helperNames).map(([helper, base]) => [helper, skillDescriptions[base as keyof typeof skillDescriptions].name]),
 			["xxtp_qianxi_mark", "潜袭"],
 			["xxtp_qianxi_block", "潜袭·封色"],
+			["xxtp_tianxiang_history", "天香·历史受赠"],
+			["xxtp_tianxiang_pending", "天香·待失血"],
 			...Object.entries(skillDescriptions).flatMap(([id, { name, description }]) => [
 				[id, name],
 				[`${id}_info`, description],
@@ -144,3 +146,13 @@ export function createSkillPack(): NonNullable<PackageData["skill"]> {
 		]),
 	};
 }
+
+/** 天香第二项永久失去时，实际提示与合法性保持一致。 */
+export const dynamicTranslate = {
+	xxtp_tianxiang(player: Player): string {
+		if (player.storage.xxtp_piaoling_choice === "give") {
+			return "当你受到伤害时，你可以弃置一张红桃牌，防止此伤害。<br>〖飘零〗：已永久失去第二项效果。";
+		}
+		return skillDescriptions.xxtp_tianxiang.description;
+	},
+};

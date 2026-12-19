@@ -1,5 +1,5 @@
 import { game, get, lib, ui } from "noname";
-import { gifts, phaseOf } from "./runtime";
+import { phaseOf, recordTianxiang, registerTianxiangLoss, tianxiangGiving, tianxiangHistory, tianxiangRecipientId } from "./runtime";
 import * as xai from "./ai";
 
 function discardedHearts(event, player) {
@@ -92,9 +92,12 @@ export const wuSkills: Record<string, any> = {
 		trigger: { player: "loseAfter", global: ["loseAsyncAfter", "cardsDiscardAfter"] },
 		direct: true,
 		filter(event, player) {
-			return discardedHearts(event, player).length > 0 && game.hasPlayer(target => target !== player);
+			return tianxiangGiving(player) && discardedHearts(event, player).length > 0 && game.hasPlayer(target => target !== player);
 		},
 		async content(event, trigger, player) {
+			if (!tianxiangGiving(player)) {
+				return;
+			}
 			const cards = discardedHearts(trigger, player);
 			const chosen = await player.chooseButton({ prompt: "天香：选择一张弃置前为红桃的牌交给其他角色", createDialog: ["天香", cards], selectButton: 1, ai: button => Math.max(-1, ...game.filterPlayer(target => target !== player).map(target => xai.giftScore(player, target, button.link, trigger))) }).forResult();
 			if (!chosen.bool) {
@@ -111,10 +114,8 @@ export const wuSkills: Record<string, any> = {
 			await gaining;
 			// 获得后立即转移出去仍算受赠；被取消的获得事件不登记体力流失。
 			if (target.getHistory("gain").includes(gaining) && gaining.getg(target).length) {
-				if (!gifts.has(phase)) {
-					gifts.set(phase, new Set());
-				}
-				gifts.get(phase)!.add(target);
+				recordTianxiang(player, target);
+				registerTianxiangLoss(phase, target);
 			}
 		},
 	},
@@ -129,20 +130,26 @@ export const wuSkills: Record<string, any> = {
 		},
 	},
 	xxtp_piaoling: {
-		trigger: { player: "phaseEnd" },
-		limited: true,
-		direct: true,
+		trigger: { player: "phaseZhunbeiBegin" },
+		juexingji: true,
+		forced: true,
+		init(player) {
+			player.markSkill("xxtp_tianxiang_history");
+		},
+		filter: (event, player) => !player.awakenedSkills.includes("xxtp_piaoling") && !player.storage.xxtp_piaoling_choice && game.filterPlayer(target => target !== player).every(target => tianxiangHistory(player).includes(tianxiangRecipientId(target))),
 		async content(event, trigger, player) {
-			const result = await player.chooseTarget({ prompt: "飘零：令一名其他角色永久获得红颜", filterTarget: lib.filter.notMe, ai: target => xai.hongyanScore(player, target) }).forResult();
-			if (result.bool) {
-				player.awakenSkill("xxtp_piaoling");
-				player.logSkill("xxtp_piaoling", result.targets);
-				const target = result.targets[0];
-				const alreadyHas = target.getSkills(null, false, false).some(id => id === "xxtp_hongyan" || lib.translate[id] === "红颜");
-				if (!alreadyHas) {
-					target.addSkill("xxtp_hongyan");
-				}
+			if (player.awakenedSkills.includes("xxtp_piaoling") || player.storage.xxtp_piaoling_choice) {
+				return;
 			}
+			player.awakenSkill("xxtp_piaoling");
+			const result = await player.chooseControl({ controls: ["失去天香②", "失去红颜"], prompt: "飘零：选择失去一项能力（无额外收益）", ai: () => xai.piaolingChoice(player) }).forResult();
+			player.storage.xxtp_piaoling_choice = result.index === 1 ? "hongyan" : "give";
+			player.syncStorage("xxtp_piaoling");
+			player.syncStorage("xxtp_piaoling_choice");
+			if (result.index === 1) {
+				await player.changeSkills([], ["xxtp_hongyan"]);
+			}
+			game.log(player, "因〖飘零〗", result.index === 1 ? "失去了〖红颜〗" : "失去了〖天香〗的第二项效果");
 		},
 	},
 	xxtp_fenming: {

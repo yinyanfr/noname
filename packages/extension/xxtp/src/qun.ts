@@ -1,5 +1,5 @@
 import { game, get, lib } from "noname";
-import { clearGrain, deferred, grain, grainCards, phaseOf } from "./runtime";
+import { clearGrain, deferXiongsuan, grain, grainCards, luanwuAvailable } from "./runtime";
 import * as xai from "./ai";
 
 function factions(): number {
@@ -7,7 +7,7 @@ function factions(): number {
 }
 
 function usedLimited(target): string[] {
-	return target.getSkills(null, false, false).filter(skill => lib.skill[skill]?.limited && target.awakenedSkills.includes(skill));
+	return target.getSkills(null, false, false).filter(skill => lib.skill[skill]?.limited && !lib.skill[skill]?.juexingji && target.awakenedSkills.includes(skill));
 }
 
 export const qunSkills: Record<string, any> = {
@@ -124,7 +124,7 @@ export const qunSkills: Record<string, any> = {
 		limited: true,
 		direct: true,
 		async content(event, trigger, player) {
-			const result = await player.chooseTarget({ prompt: "狼袭：对一名其他角色造成2点伤害", filterTarget: lib.filter.notMe, ai: target => xai.damageValue(player, target, player, 2) - 1.8 }).forResult();
+			const result = await player.chooseTarget({ prompt: "狼袭：对一名其他角色造成2点伤害", filterTarget: lib.filter.notMe, ai: target => xai.langxiValue(player, target) }).forResult();
 			if (result.bool) {
 				player.awakenSkill("xxtp_langxi");
 				player.logSkill("xxtp_langxi", result.targets);
@@ -135,7 +135,7 @@ export const qunSkills: Record<string, any> = {
 	xxtp_xiongsuan: {
 		enable: "phaseUse",
 		limited: true,
-		filterTarget: true,
+		filterTarget: lib.filter.all,
 		async content(event, trigger, player) {
 			const target = event.target;
 			player.awakenSkill("xxtp_xiongsuan");
@@ -153,15 +153,30 @@ export const qunSkills: Record<string, any> = {
 				const chosen = await player.chooseControl({ controls: skills, choiceList: skills.map(id => `${get.translation(id)}（${id}）`), prompt: "凶算：选择要恢复的限定技实例", ai: () => reset || skills[0] }).forResult();
 				skill = chosen.control;
 			}
-			deferred.push({ phase: phaseOf(event), target, skill });
+			deferXiongsuan(event, target, skill);
 		},
 	},
 	xxtp_luanwu: {
 		enable: "phaseUse",
 		limited: true,
-		filter: (event, player) => game.hasPlayer(target => target !== player),
+		init(player, skill) {
+			player.storage[skill] ??= false;
+		},
+		filter: (event, player, id = "xxtp_luanwu") => {
+			const phase = event.name === "phaseUse" ? event : event.getParent("phaseUse", true);
+			return phase?.player === player && luanwuAvailable(player, id) && game.hasPlayer(target => target !== player);
+		},
 		async content(event, trigger, player) {
-			player.awakenSkill(event.skill);
+			// useSkill 的内容子事件只有 name，没有 skill；父事件的 skill 不会自动复制。
+			const id = event.name;
+			const phase = event.getParent("phaseUse", true);
+			if (phase?.player !== player || !luanwuAvailable(player, id)) {
+				return;
+			}
+			// 在响应循环及第一个 await 前原子消费，过时按钮/重复调用也不能再次结算。
+			player.awakenSkill(id);
+			player.syncStorage(id);
+			game.log(player, "消耗了〖乱武〗实例", `#g${id}`);
 			for (const target of game.filterPlayer(current => current !== player).sortBySeat(player)) {
 				if (!target.isIn()) {
 					continue;
