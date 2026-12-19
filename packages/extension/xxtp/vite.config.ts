@@ -15,6 +15,7 @@ export default defineConfig(({ mode }) => ({
 				{ src: "assets/下限突破-美术素材-v2/cover", dest: "image/xxtp" },
 				{ src: "assets/下限突破-美术素材-v2/markers", dest: "image/xxtp" },
 				{ src: "info.json", dest: "" },
+				{ src: "CHANGELOG.md", dest: "" },
 				{ src: "../../../LICENSE", dest: "" },
 			],
 		}) as PluginOption,
