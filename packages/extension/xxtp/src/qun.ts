@@ -12,15 +12,37 @@ function usedLimited(target): string[] {
 
 export const qunSkills: Record<string, any> = {
 	xxtp_yaowu: {
-		trigger: { player: "damageEnd", source: "damageSource" },
+		trigger: { global: "damageAfter" },
 		forced: true,
-		filter(event) {
-			return !event.xxtp_yaowu && event.source?.isIn() && event.player.isIn() && event.source.hp !== event.player.hp;
+		silent: true,
+		popup: false,
+		lastDo: true,
+		filter(event, player) {
+			return !event.xxtp_yaowu && !event.xxtp_yaowu_scheduled && !event.unreal && event.num > 0 && !!event.source && (event.source === player || event.player === player) && event.player.getHistory("damage").includes(event);
 		},
 		async content(event, trigger, player) {
-			const [source, target] = [trigger.source, trigger.player].sort((a, b) => b.hp - a.hp);
-			// 自定义事件标识而非父事件名，连环传导的同源伤害也不重新触发耀武。
-			await target.damage({ source, num: 1, nocard: true }).set("xxtp_yaowu", true);
+			if (trigger.xxtp_yaowu_scheduled) {
+				return;
+			}
+			trigger.xxtp_yaowu_scheduled = true;
+			// damageSource 早于 damageEnd；after 队列才在 damageAfter 的全部子结算后执行。
+			// 不在登记时比较体力：其他伤害后技能仍可能回复、反伤或移除耀武。
+			trigger.insertAfter(
+				async function (event, trigger, player) {
+					if (event.original.xxtp_yaowu_resolved) {
+						return;
+					}
+					event.original.xxtp_yaowu_resolved = true;
+					const { source, player: target } = event.original;
+					if (!player.isIn() || !player.hasSkill("xxtp_yaowu") || !source?.isIn() || !target.isIn() || source.hp === target.hp) {
+						return;
+					}
+					const [higher, lower] = source.hp > target.hp ? [source, target] : [target, source];
+					player.logSkill("xxtp_yaowu", lower);
+					await lower.damage({ source: higher, num: 1, nocard: true }).set("xxtp_yaowu", true);
+				},
+				{ player, original: trigger, forceDie: true }
+			);
 		},
 	},
 	xxtp_shizhan: {

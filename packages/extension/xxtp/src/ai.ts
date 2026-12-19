@@ -91,13 +91,17 @@ export function drawValue(observer: Player, target: Player, count = 1): number {
 
 /** 失血与伤害分开；濒死风险不会用尚未摸到的牌或他人暗牌抵销。 */
 export function loseHpValue(observer: Player, target: Player, count = 1): number {
+	return projectedHpValue(observer, target, target.hp, count);
+}
+
+function projectedHpValue(observer: Player, target: Player, hp: number, count: number): number {
 	if (count <= 0) {
 		return 0;
 	}
 	let cost = count * 1.4;
-	if (target.hp - count <= 0) {
+	if (hp - count <= 0) {
 		cost += 7 + count;
-	} else if (target.hp - count === 1) {
+	} else if (hp - count === 1) {
 		cost += 1.8;
 	}
 	if (target === game.zhu && observer.identity !== "nei") {
@@ -127,18 +131,59 @@ export function damageValue(observer: Player, target: Player, source?: Player, c
 			value += drawValue(observer, source) - drawValue(observer, target) * 0.3;
 		}
 		if (follow && source && source !== target && (source.hasSkill("xxtp_yaowu") || target.hasSkill("xxtp_yaowu"))) {
-			const after = target.hp - actual;
-			if (source.hp > after) {
-				value += damageValue(observer, target, source, 1, undefined, false);
-			} else if (source.hp < after) {
-				value += damageValue(observer, source, target, 1, undefined, false);
-			}
+			value += yaowuFollowValue(observer, target, source, actual, count);
 		}
 	}
 	if (follow && nature && target.isLinked()) {
 		for (const other of game.filterPlayer(current => current !== target && current.isLinked())) {
 			value += damageValue(observer, other, source, count, nature, false);
 		}
+	}
+	return value;
+}
+
+/**
+ * 按第一段之后的血线估算独立追加伤害；卖血后的资源与体力变化只作不确定分支，
+ * 不把未知桃当作实牌，也不改写角色状态来运行真实触发链。
+ * @param actual 第一段预计扣除护甲后的伤害量。
+ * @param count 第一段未扣护甲的伤害量；零表示伤害未发生，失血为零不代表伤害未发生。
+ * @returns 从观察者立场估计的追加收益及原伤害后资源修正，不是击杀概率。
+ */
+export function yaowuFollowValue(observer: Player, target: Player, source: Player, actual = 1, count = 1): number {
+	if (count <= 0 || actual < 0 || target.hp <= actual || source === target) {
+		return 0;
+	}
+	const maixie = target.hasSkillTag("maixie");
+	const retaliation = target.hasSkill("xxtp_ganglie") || target.hasSkill("ganglie") || target.hasSkill("reganglie");
+	const branches =
+		maixie || retaliation
+			? [
+					{ sourceHp: source.hp, targetHp: target.hp - actual, weight: 0.5 },
+					{ sourceHp: source.hp, targetHp: Math.min(target.maxHp, target.hp - actual + 1), weight: 0.25 },
+					{ sourceHp: source.hp - 1, targetHp: target.hp - actual, weight: 0.25 },
+				]
+			: [{ sourceHp: source.hp, targetHp: target.hp - actual, weight: 1 }];
+	let value = maixie ? drawValue(observer, target, Math.min(3, actual + 1)) * 0.45 : 0;
+	for (const branch of branches) {
+		if (branch.sourceHp <= 0 || branch.sourceHp === branch.targetHp) {
+			continue;
+		}
+		const lower = branch.sourceHp > branch.targetHp ? target : source;
+		const hp = lower === target ? branch.targetHp : branch.sourceHp;
+		const armor = lower === target ? Math.max(0, (target.hujia || 0) - count) : source.hujia || 0;
+		const damage = Math.max(0, 1 - armor);
+		let next = projectedHpValue(observer, lower, hp, damage);
+		// 首次卖血获得的救援/防御资源使第二段致死不再可信，但也不保证必有桃。
+		if (lower === target && maixie && hp <= damage) {
+			next *= 0.55;
+		}
+		if (tianxiangProtection(observer, lower)) {
+			next *= 0.55;
+		}
+		if (damage > 0 && lower.hasSkill("xxtp_wangxi")) {
+			next += drawValue(observer, lower);
+		}
+		value += branch.weight * next;
 	}
 	return value;
 }
@@ -600,7 +645,9 @@ export function installSkillAI(skills: Record<string, any>): void {
 			effect: {
 				target(card: Card, source: Player, target: Player) {
 					if (get.tag(card, "damage") && source && source !== target && target.hp > 1) {
-						return source.hp > target.hp - 1 ? 1.7 : source.hp < target.hp - 1 ? 0.55 : 1;
+						const base = Math.abs(loseHpValue(target, target));
+						const actual = Math.max(0, 1 - (target.hujia || 0));
+						return clamp(1 - yaowuFollowValue(target, target, source, actual) / Math.max(1, base), 0.3, 2.2);
 					}
 				},
 			},
