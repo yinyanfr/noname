@@ -1,0 +1,3 @@
+[submodule "packages/extension/xxtp"]
+	path = packages/extension/xxtp
+	url = https://github.com/yinyanfr/xxtp.git
