@@ -1,6 +1,7 @@
 import { game, get, lib, ui } from "noname";
 import { phaseOf, recordTianxiang, registerTianxiangLoss, tianxiangGiving, tianxiangHistory, tianxiangRecipientId } from "./runtime";
 import * as xai from "./ai";
+import { playVoice } from "./audio";
 
 function discardedHearts(event, player) {
 	if (event.name === "lose" && event.getlx === false) {
@@ -55,6 +56,7 @@ export const wuSkills: Record<string, any> = {
 					continue;
 				}
 				player.logSkill("xxtp_yinghun", [drawTarget, discardTarget]);
+				playVoice(player, "sunjian", drawTarget !== discardTarget ? "yinghun_split" : [mode.index === 0 ? "yinghun_draw" : "yinghun_discard", "yinghun_common"], event);
 				if (draw && drawTarget.isIn()) {
 					await drawTarget.draw(draw);
 				}
@@ -74,6 +76,7 @@ export const wuSkills: Record<string, any> = {
 			if (result.bool) {
 				player.logSkill("xxtp_tianxiang");
 				trigger.cancel();
+				playVoice(player, "xiaoqiao", "tianxiang_prevent", event);
 			}
 		},
 		group: ["xxtp_tianxiang_record", "xxtp_tianxiang_give"],
@@ -114,6 +117,7 @@ export const wuSkills: Record<string, any> = {
 			await gaining;
 			// 获得后立即转移出去仍算受赠；被取消的获得事件不登记体力流失。
 			if (target.getHistory("gain").includes(gaining) && gaining.getg(target).length) {
+				playVoice(player, "xiaoqiao", "tianxiang_give", event);
 				recordTianxiang(player, target);
 				registerTianxiangLoss(phase, target);
 			}
@@ -150,6 +154,7 @@ export const wuSkills: Record<string, any> = {
 				await player.changeSkills([], ["xxtp_hongyan"]);
 			}
 			game.log(player, "因〖飘零〗", result.index === 1 ? "失去了〖红颜〗" : "失去了〖天香〗的第二项效果");
+			playVoice(player, "xiaoqiao", result.index === 1 ? "piaoling_lose_hongyan" : "piaoling_lose_tianxiang2", event);
 		},
 	},
 	xxtp_fenming: {
@@ -162,6 +167,7 @@ export const wuSkills: Record<string, any> = {
 				.chooseUseTarget({ card: { name: "tiesuo", isCard: true }, forced: true, nopopup: true })
 				.set("oncard", (card, owner) => {
 					get.event().directHit.addArray(game.players);
+					playVoice(owner, "chenwu_dongxi", "fenming_common", get.event());
 				})
 				.set("ai", target => (plan.targets.includes(target) ? 1 : -1))
 				.forResult();
@@ -176,6 +182,7 @@ export const wuSkills: Record<string, any> = {
 		check: (event, player) => game.filterPlayer(target => target.isLinked()).reduce((sum, target) => sum + xai.discardValue(player, target), 0) > 0.2,
 		async content(event, trigger, player) {
 			const targets = game.filterPlayer(target => target.isLinked()).sortBySeat(player);
+			playVoice(player, "chenwu_dongxi", "duanxie_common", event);
 			for (const target of targets) {
 				if (target.isIn() && target.countDiscardableCards(player, "he")) {
 					await player.discardPlayerCard({ target, position: "he", forced: true });

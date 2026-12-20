@@ -1,6 +1,7 @@
 import { _status, game, get, lib, ui } from "noname";
 import { ambushes, clearAmbushes, recoveries } from "./runtime";
 import * as xai from "./ai";
+import { playVoice } from "./audio";
 
 const shaConversion = {
 	enable: ["chooseToUse", "chooseToRespond"],
@@ -43,6 +44,7 @@ export const shuSkills: Record<string, any> = {
 				await player.draw(2);
 			}
 			await player.changeSkills(["xxtp_mashu", "xxtp_wusheng"], ["xxtp_yijue"]);
+			playVoice(player, "guanyu", "danxin_awaken", event);
 		},
 	},
 	xxtp_mashu: {
@@ -138,6 +140,7 @@ export const shuSkills: Record<string, any> = {
 				ambushes.set(target, entry);
 				xai.rememberAmbush(entry, color || "");
 				target.markSkill("xxtp_qianxi_mark");
+				playVoice(player, "madai", "qianxi_set", event);
 			}
 		},
 		onremove: clearAmbushes,
@@ -160,6 +163,7 @@ export const shuSkills: Record<string, any> = {
 			await player.showCards([entry.card], "潜袭");
 			const color = get.color(trigger.card, target);
 			const same = get.color(entry.card, false) === color;
+			playVoice(player, "madai", same ? "qianxi_match" : "qianxi_mismatch", event);
 			await game.cardsDiscard([entry.card]);
 			if (same) {
 				target.addTempSkill("xxtp_qianxi_block", "phaseAfter");
@@ -196,6 +200,7 @@ export const shuSkills: Record<string, any> = {
 			trigger.player.unmarkSkill("xxtp_qianxi_mark");
 			await game.cardsDiscard([entry.card]);
 			await player.draw(2);
+			playVoice(player, "madai", "qianxi_heal", event);
 		},
 	},
 };

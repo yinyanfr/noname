@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => ({
 				{ src: "assets/下限突破-美术素材-v2/markers", dest: "image/xxtp" },
 				{ src: "info.json", dest: "" },
 				{ src: "CHANGELOG.md", dest: "" },
+				{ src: "assets/下限突破-完整配音/LICENSE-NOTICE.md", dest: "", rename: "AUDIO-LICENSE-NOTICE.md" },
 				{ src: "../../../LICENSE", dest: "" },
 			],
 		}) as PluginOption,

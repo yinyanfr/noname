@@ -4,6 +4,7 @@ import { wuSkills } from "./wu";
 import { qunSkills } from "./qun";
 import { runtimeSkills } from "./runtime";
 import { installSkillAI } from "./ai";
+import { audioTranslate, voiceSkills } from "./audio";
 
 // 展示与结算以试玩增量补丁优先，其余采用原卡面/规则集；不改写设计原稿。
 const skillDescriptions = {
@@ -129,11 +130,13 @@ const helperNames = {
 
 /** 注册十二名武将的技能、独立引用技能、AI 及隐藏规则辅助技能。 */
 export function createSkillPack(): NonNullable<PackageData["skill"]> {
-	const skills = { ...weiSkills, ...shuSkills, ...wuSkills, ...qunSkills, ...runtimeSkills };
+	const skills = { ...weiSkills, ...shuSkills, ...wuSkills, ...qunSkills, ...runtimeSkills, ...voiceSkills };
 	installSkillAI(skills);
 	return {
+		// 语境分支通过音频适配器派发，自动 logSkill 不另播一次通用音频。
 		skill: Object.fromEntries(Object.entries(skills).map(([id, skill]) => [id, { ...skill, audio: false }])),
 		translate: Object.fromEntries([
+			...Object.entries(audioTranslate),
 			...Object.entries(helperNames).map(([helper, base]) => [helper, skillDescriptions[base as keyof typeof skillDescriptions].name]),
 			["xxtp_qianxi_mark", "潜袭"],
 			["xxtp_qianxi_block", "潜袭·封色"],

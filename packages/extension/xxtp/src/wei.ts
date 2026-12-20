@@ -1,5 +1,6 @@
 import { game, get, lib } from "noname";
 import * as xai from "./ai";
+import { playVoice } from "./audio";
 
 async function distribute(player) {
 	const cards = get.cards(4, true);
@@ -32,6 +33,7 @@ export const weiSkills: Record<string, any> = {
 		check: event => event.num <= 2,
 		async content(event, trigger, player) {
 			trigger.changeToZero();
+			playVoice(player, "lidian", "xunxun_common", event);
 			if (!(await distribute(player))) {
 				player.addTempSkill("xxtp_xunxun_end");
 			}
@@ -43,6 +45,7 @@ export const weiSkills: Record<string, any> = {
 		check: () => true,
 		async content(event, trigger, player) {
 			player.removeSkill("xxtp_xunxun_end");
+			playVoice(player, "lidian", "xunxun_common", event);
 			await distribute(player);
 		},
 	},
@@ -60,6 +63,7 @@ export const weiSkills: Record<string, any> = {
 					continue;
 				}
 				player.logSkill("xxtp_wangxi", target);
+				playVoice(player, "lidian", [result.index === 0 ? "wangxi_share" : "wangxi_bottom", "wangxi_common"], result);
 				if (result.index === 0) {
 					await player.draw(2);
 					if (player.isIn() && target.isIn() && player.countCards("he")) {
@@ -79,6 +83,7 @@ export const weiSkills: Record<string, any> = {
 				const source = trigger.source;
 				if (!source?.isIn()) {
 					player.logSkill("xxtp_ganglie");
+					playVoice(player, "xiahoudun", "ganglie_draw", event);
 					await player.draw(2);
 					continue;
 				}
@@ -92,6 +97,7 @@ export const weiSkills: Record<string, any> = {
 					continue;
 				}
 				player.logSkill("xxtp_ganglie", source);
+				playVoice(player, "xiahoudun", result.control === "造成伤害" ? "ganglie_damage" : "ganglie_discard", result);
 				if (result.control === "造成伤害") {
 					await source.damage({ source: player, num: 1, nocard: true });
 				} else {
@@ -110,6 +116,7 @@ export const weiSkills: Record<string, any> = {
 			const result = await player.chooseCardTarget({ prompt: "清俭：将任意数量手牌交给一名其他角色", position: "h", selectCard: [1, Infinity], filterCard: true, filterTarget: lib.filter.notMe, ai1: card => (game.hasPlayer(target => target !== player && xai.relation(player, target) > 0.3) ? xai.giveCardScore(card, player) : -1), ai2: target => xai.drawValue(player, target) - 0.4 }).forResult();
 			if (result.bool) {
 				player.logSkill("xxtp_qingjian", result.targets);
+				playVoice(player, "xiahoudun", "qingjian_give", event);
 				await result.targets[0].gain({ cards: result.cards, source: player, animate: "giveAuto" });
 			}
 		},
@@ -122,6 +129,7 @@ export const weiSkills: Record<string, any> = {
 			return event.player !== player && event.num > 1 && !event.xxtp_guards?.includes(player);
 		},
 		async content(event, trigger, player) {
+			playVoice(player, "xiahoudun", "qingjian_protect", event);
 			// 修改同一个伤害事件，不重建伤害；每名承伤者在该事件中只接替一次，防止多夏侯惇循环。
 			(trigger.xxtp_guards ??= []).push(player);
 			trigger.player = player;
@@ -147,6 +155,8 @@ export const weiSkills: Record<string, any> = {
 			}
 			player.logSkill("xxtp_luoyi", target);
 			const victim = result.targets[0];
+			// 只记录弃置前公开的武器，弃出暗手牌后才揭示的牌不用于“夺兵刃”语音。
+			const weapons = victim.getCards("e").filter(card => get.subtype(card) === "equip1");
 			const discard = await player.discardPlayerCard({ target: victim, position: "he", forced: true, ai: button => xai.luoyiScore(player, target, victim, get.position(button.link) === "h" && victim !== player ? undefined : button.link) }).forResult();
 			if (!discard.bool || !discard.cards?.length) {
 				return;
@@ -162,6 +172,13 @@ export const weiSkills: Record<string, any> = {
 				(use.customArgs[target.playerid] ??= {}).directHit = true;
 				// 无懈询问按目标过滤，不禁止其他目标结算时的响应。
 				(use.xxtp_noWuxie ??= []).push(target);
+			}
+			if (hand && equip) {
+				playVoice(player, "xuchu", "luoyi_unrespondable", event);
+			} else if (victim === player) {
+				playVoice(player, "xuchu", "luoyi_self", event);
+			} else if (discard.cards.some(card => weapons.includes(card))) {
+				playVoice(player, "xuchu", "luoyi_disarm", event);
 			}
 		},
 	},

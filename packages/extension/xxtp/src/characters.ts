@@ -1,5 +1,6 @@
 import { lib } from "noname";
 import info from "../info.json";
+import { dieAudio } from "./audio";
 
 interface CharacterDefinition {
 	id: string;
@@ -69,8 +70,7 @@ export function createCharacterPack(): NonNullable<PackageData["character"]> {
 					hp,
 					skills: [...skills],
 					img: `extension/${info.name}/image/xxtp/portraits/${portrait}`,
-					// 空数组会回退至默认阵亡语音；"false" 由引擎解析为无音频。
-					dieAudios: ["false"],
+					dieAudios: dieAudio(id),
 					...(names ? { names } : {}),
 				}),
 			])

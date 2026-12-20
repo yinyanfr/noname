@@ -1,6 +1,7 @@
 import { game, get, lib } from "noname";
 import { clearGrain, deferXiongsuan, grain, grainCards, luanwuAvailable } from "./runtime";
 import * as xai from "./ai";
+import { playVoice } from "./audio";
 
 function factions(): number {
 	return new Set(game.filterPlayer().map(player => player.group)).size;
@@ -39,6 +40,7 @@ export const qunSkills: Record<string, any> = {
 					}
 					const [higher, lower] = source.hp > target.hp ? [source, target] : [target, source];
 					player.logSkill("xxtp_yaowu", lower);
+					playVoice(player, "huaxiong", lower === player ? "yaowu_disadvantage" : source === player ? "yaowu_attack" : "yaowu_counter", event);
 					await lower.damage({ source: higher, num: 1, nocard: true }).set("xxtp_yaowu", true);
 				},
 				{ player, original: trigger, forceDie: true }
@@ -50,6 +52,7 @@ export const qunSkills: Record<string, any> = {
 		usable: 2,
 		filterTarget: (card, player, target) => target !== player && target.canUse({ name: "juedou", isCard: true }, player),
 		async content(event, trigger, player) {
+			playVoice(player, "huaxiong", "shizhan_common", event);
 			await event.target.useCard({ card: { name: "juedou", isCard: true }, targets: [player] });
 		},
 	},
@@ -64,6 +67,7 @@ export const qunSkills: Record<string, any> = {
 		async content(event, trigger, player) {
 			// Begin1 即取得粮；通常摸牌数到 Begin2 扣除，之后替换摸牌不追回粮。
 			trigger.xxtp_duliang = (trigger.xxtp_duliang || 0) + 1;
+			playVoice(player, "yuanshu", "duliang_common", event);
 			const cards = get.cards(1);
 			await game.cardsGotoSpecial(cards);
 			if (!player.isIn() || !player.hasSkill("xxtp_duliang")) {
@@ -92,8 +96,12 @@ export const qunSkills: Record<string, any> = {
 			const count = grainCards(player).length;
 			if (trigger.name === "phaseDraw") {
 				trigger.num += count;
+				playVoice(player, "yuanshu", "yongsi_draw", event);
 			} else {
-				await player.chooseToDiscard({ prompt: `庸肆：额外弃置${count}张牌`, position: "he", selectCard: count, forced: true });
+				const discarded = await player.chooseToDiscard({ prompt: `庸肆：额外弃置${count}张牌`, position: "he", selectCard: count, forced: true }).forResult();
+				if (discarded.bool && discarded.cards?.length) {
+					playVoice(player, "yuanshu", "yongsi_discard", event);
+				}
 			}
 		},
 		group: "xxtp_yongsi_rob",
@@ -107,7 +115,11 @@ export const qunSkills: Record<string, any> = {
 			const card = cards.randomGet();
 			cards.splice(cards.indexOf(card), 1);
 			player.markSkill("xxtp_duliang");
-			await trigger.source.gain({ cards: [card], animate: "draw" });
+			const gaining = trigger.source.gain({ cards: [card], animate: "draw" });
+			await gaining;
+			if (trigger.source.getHistory("gain").includes(gaining) && gaining.getg(trigger.source).length) {
+				playVoice(player, "yuanshu", "yongsi_lose_grain", event);
+			}
 		},
 	},
 	xxtp_chengdi: {
@@ -126,6 +138,7 @@ export const qunSkills: Record<string, any> = {
 			await player.gainMaxHp(x);
 			await player.recover(x);
 			player.addSkill("xxtp_benghuai");
+			playVoice(player, "yuanshu", "chengdi_awaken", event);
 		},
 	},
 	xxtp_benghuai: {
@@ -134,6 +147,7 @@ export const qunSkills: Record<string, any> = {
 		filter: (event, player) => game.hasPlayer(target => target.hp < player.hp),
 		async content(event, trigger, player) {
 			const result = await player.chooseControl({ controls: ["失去体力", "减少体力上限"], prompt: "崩坏：失去1点体力或减少1点体力上限", ai: () => (player.maxHp > player.hp && (player.hp <= 2 || player.maxHp - player.hp >= 2) ? 1 : 0) }).forResult();
+			playVoice(player, "yuanshu", "benghuai_common", event);
 			if (result.index === 0) {
 				await player.loseHp(1);
 			} else {
@@ -150,6 +164,7 @@ export const qunSkills: Record<string, any> = {
 			if (result.bool) {
 				player.awakenSkill("xxtp_langxi");
 				player.logSkill("xxtp_langxi", result.targets);
+				playVoice(player, "lijue_guosi", "langxi_common", event);
 				await result.targets[0].damage({ source: player, num: 2, nocard: true });
 			}
 		},
@@ -161,6 +176,7 @@ export const qunSkills: Record<string, any> = {
 		async content(event, trigger, player) {
 			const target = event.target;
 			player.awakenSkill("xxtp_xiongsuan");
+			playVoice(player, "lijue_guosi", target === player ? "xiongsuan_self" : "xiongsuan_other", event);
 			await target.damage({ source: player, num: 1, nocard: true });
 			await player.draw(3);
 			if (!target.isIn() || !player.isIn()) {
@@ -176,6 +192,7 @@ export const qunSkills: Record<string, any> = {
 				skill = chosen.control;
 			}
 			deferXiongsuan(event, target, skill);
+			playVoice(player, "lijue_guosi", skill ? (target === player ? "xiongsuan_restore_self" : "xiongsuan_restore_other") : "xiongsuan_grant_luanwu", event);
 		},
 	},
 	xxtp_luanwu: {
